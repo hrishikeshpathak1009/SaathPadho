@@ -26,7 +26,7 @@ type Priority = 'low' | 'medium' | 'high'
 type Task = { id: number; title: string; done: boolean; priority: Priority; roomId: number | null }
 type Note = { id: number; title: string; body: string; pinned: boolean; updatedAt: number }
 type Activity = { id: number; text: string; time: string }
-type View = 'dashboard' | 'rooms' | 'discover' | 'tasks' | 'notes' | 'room'
+type View = 'dashboard' | 'discover' | 'tasks' | 'notes' | 'room'
 type Theme = 'light' | 'dark'
 
 /* ---------- Constants & helpers ---------- */
@@ -84,7 +84,6 @@ const initialNotes: Note[] = [
 
 const navItems: { id: Exclude<View, 'room'>; name: string; icon: typeof LayoutDashboard }[] = [
   { id: 'dashboard', name: 'Dashboard', icon: LayoutDashboard },
-  { id: 'rooms', name: 'My Rooms', icon: Users },
   { id: 'discover', name: 'Discover', icon: Compass },
   { id: 'tasks', name: 'Tasks', icon: CheckSquare },
   { id: 'notes', name: 'Notes', icon: FileText },
@@ -193,7 +192,7 @@ function SidebarContent({
       <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Workspace</p>
       <nav className="space-y-1.5">
         {navItems.map(item => {
-          const isActive = (active === 'room' ? 'rooms' : active) === item.id
+          const isActive = (active === 'room' ? 'dashboard' : active) === item.id
           return (
             <button
               key={item.id}
@@ -382,7 +381,7 @@ function RoomView({
   return (
     <div>
       <button onClick={onBack} className={`mb-5 flex items-center gap-2 text-sm font-medium ${muted} hover:text-indigo-600`}>
-        <ArrowLeft size={17} /> Back to rooms
+        <ArrowLeft size={17} /> Back to dashboard
       </button>
 
       <div className="grid gap-6 lg:grid-cols-3">
@@ -758,7 +757,6 @@ function App() {
 
   const titles: Record<View, string> = {
     dashboard: 'Dashboard',
-    rooms: 'My Rooms',
     discover: 'Discover',
     tasks: 'Tasks',
     notes: 'Notes',
@@ -830,7 +828,7 @@ function App() {
     if (!room || !window.confirm(`Leave "${room.name}"?`)) return
     setRooms(prev => prev.filter(r => r.id !== id))
     setTasks(prev => prev.map(t => (t.roomId === id ? { ...t, roomId: null } : t)))
-    setView('rooms')
+    setView('dashboard')
     setActiveRoomId(null)
     notify(`Left "${room.name}"`)
   }
@@ -913,46 +911,6 @@ function App() {
     setActiveRoomId(null)
     setView('dashboard')
     closeModal()
-  }
-
-  /* --- rooms grid --- */
-
-  function renderRooms(gridClass: string) {
-    return (
-      <section>
-        <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h3 className={`text-xl font-bold ${heading}`}>Your Study Rooms</h3>
-            <p className={`mt-1 text-sm ${muted}`}>Pick up where your group left off.</p>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="relative flex-1 sm:w-60 sm:flex-none">
-              <Search size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search rooms..." aria-label="Search rooms" className={`${inputClass} py-2.5 pl-10`} />
-            </div>
-            {view === 'rooms' && (
-              <button onClick={() => setModal('create')} className={`${btnPrimary} shrink-0 !py-2.5`}>
-                <Plus size={18} /> <span className="hidden sm:inline">Create</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {filteredRooms.length === 0 ? (
-          <EmptyState
-            icon={<BookOpen size={28} />}
-            title={query ? 'Koi room nahi mila' : 'Abhi koi study room nahi hai'}
-            text={query ? 'Kuch aur search karke dekho.' : 'Room banao ya Discover se join karo.'}
-          />
-        ) : (
-          <div className={`grid gap-4 sm:gap-5 ${gridClass}`}>
-            {filteredRooms.map(room => (
-              <RoomCard key={room.id} room={room} copied={copiedId === room.id} onOpen={() => openRoom(room.id)} onCopy={() => copyCode(room)} />
-            ))}
-          </div>
-        )}
-      </section>
-    )
   }
 
   /* --- render --- */
@@ -1099,7 +1057,46 @@ function App() {
               </section>
 
               <div className="grid gap-8 xl:grid-cols-3">
-                <div className="xl:col-span-2">{renderRooms('sm:grid-cols-2')}</div>
+                {/* Your Study Rooms */}
+                <section className="xl:col-span-2">
+                  <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+                    <div>
+                      <h3 className={`text-xl font-bold ${heading}`}>Your Study Rooms</h3>
+                      <p className={`mt-1 text-sm ${muted}`}>Pick up where your group left off.</p>
+                    </div>
+                    <div className="relative sm:w-60">
+                      <Search size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        value={query}
+                        onChange={e => setQuery(e.target.value)}
+                        placeholder="Search rooms..."
+                        aria-label="Search rooms"
+                        className={`${inputClass} py-2.5 pl-10`}
+                      />
+                    </div>
+                  </div>
+
+                  {filteredRooms.length === 0 ? (
+                    <EmptyState
+                      icon={<BookOpen size={28} />}
+                      title={query ? 'Koi room nahi mila' : 'Abhi koi study room nahi hai'}
+                      text={query ? 'Kuch aur search karke dekho.' : 'Room banao ya Discover se join karo.'}
+                    />
+                  ) : (
+                    <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
+                      {filteredRooms.map(room => (
+                        <RoomCard
+                          key={room.id}
+                          room={room}
+                          copied={copiedId === room.id}
+                          onOpen={() => openRoom(room.id)}
+                          onCopy={() => copyCode(room)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+
                 <aside className="space-y-6">
                   <FocusTimer onComplete={onFocusComplete} />
                   <div className={`${card} p-5 sm:p-6`}>
@@ -1129,9 +1126,6 @@ function App() {
               </div>
             </>
           )}
-
-          {/* MY ROOMS */}
-          {view === 'rooms' && renderRooms('sm:grid-cols-2 xl:grid-cols-3')}
 
           {/* DISCOVER */}
           {view === 'discover' && (
@@ -1186,7 +1180,7 @@ function App() {
               tasks={tasks.filter(t => t.roomId === activeRoom.id)}
               userName={userName}
               copied={copiedId === activeRoom.id}
-              onBack={() => setView('rooms')}
+              onBack={() => setView('dashboard')}
               onSend={text => sendMessage(activeRoom.id, text)}
               onLeave={() => leaveRoom(activeRoom.id)}
               onCopy={() => copyCode(activeRoom)}
