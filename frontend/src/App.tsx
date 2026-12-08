@@ -1,5 +1,5 @@
 import {
-  useCallback, useEffect, useMemo, useRef, useState,
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type FormEvent, type ReactNode,
 } from 'react'
 import {
@@ -7,6 +7,7 @@ import {
   Search, Bell, Plus, ArrowRight, BookOpen, Code2, X, LogIn,
   GraduationCap, Menu, Copy, Check, Sun, Moon, Trash2, Send,
   ArrowLeft, Play, Pause, RotateCcw, Pin, Timer, Compass, LogOut,
+  Mic, MicOff, Video, VideoOff, MonitorUp, MessageSquare, Terminal,
 } from 'lucide-react'
 
 /* ---------- Types ---------- */
@@ -28,6 +29,8 @@ type Note = { id: number; title: string; body: string; pinned: boolean; updatedA
 type Activity = { id: number; text: string; time: string }
 type View = 'dashboard' | 'discover' | 'tasks' | 'notes' | 'room'
 type Theme = 'light' | 'dark'
+type Lang = 'javascript' | 'python' | 'cpp' | 'java'
+type CodeDoc = { code: string; lang: Lang }
 
 /* ---------- Constants & helpers ---------- */
 
@@ -89,6 +92,52 @@ const navItems: { id: Exclude<View, 'room'>; name: string; icon: typeof LayoutDa
   { id: 'notes', name: 'Notes', icon: FileText },
 ]
 
+const langs: { id: Lang; label: string }[] = [
+  { id: 'javascript', label: 'JavaScript' },
+  { id: 'python', label: 'Python' },
+  { id: 'cpp', label: 'C++' },
+  { id: 'java', label: 'Java' },
+]
+
+const starters: Record<Lang, string> = {
+  javascript: `// Sab log milkar code karo 🚀
+function fib(n) {
+  return n < 2 ? n : fib(n - 1) + fib(n - 2)
+}
+
+for (let i = 0; i < 8; i++) {
+  console.log('fib(' + i + ') =', fib(i))
+}
+`,
+  python: `# Sab log milkar code karo 🚀
+def fib(n):
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+for i in range(8):
+    print(f"fib({i}) =", fib(i))
+`,
+  cpp: `// Sab log milkar code karo 🚀
+#include <iostream>
+using namespace std;
+
+int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+
+int main() {
+  for (int i = 0; i < 8; i++) cout << "fib(" << i << ") = " << fib(i) << endl;
+  return 0;
+}
+`,
+  java: `// Sab log milkar code karo 🚀
+public class Main {
+  static int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+
+  public static void main(String[] args) {
+    for (int i = 0; i < 8; i++) System.out.println("fib(" + i + ") = " + fib(i));
+  }
+}
+`,
+}
+
 const priorityStyle: Record<Priority, string> = {
   high: 'bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300',
   medium: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300',
@@ -114,6 +163,10 @@ const shortDate = (n: number) => new Date(n).toLocaleDateString([], { day: 'nume
 function generateCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   return Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
+}
+
+function stopStream(s: MediaStream | null) {
+  s?.getTracks().forEach(t => t.stop())
 }
 
 function useLocalStorage<T>(key: string, initial: T) {
@@ -349,6 +402,358 @@ function FocusTimer({ onComplete }: { onComplete: (minutes: number) => void }) {
   )
 }
 
+/* ---------- Audio / Video panel ---------- */
+
+function VideoTile({
+  stream, label, mirror, contain,
+}: {
+  stream: MediaStream
+  label: string
+  mirror?: boolean
+  contain?: boolean
+}) {
+  return (
+    <div className="relative aspect-video overflow-hidden rounded-xl bg-slate-900">
+      <video
+        autoPlay
+        muted
+        playsInline
+        ref={el => {
+          if (el && el.srcObject !== stream) el.srcObject = stream
+        }}
+        className={`h-full w-full ${contain ? 'object-contain' : 'object-cover'} ${mirror ? '-scale-x-100' : ''}`}
+      />
+      <span className="absolute bottom-2 left-2 rounded-md bg-black/60 px-2 py-0.5 text-xs font-medium text-white">
+        {label}
+      </span>
+    </div>
+  )
+}
+
+function MediaPanel({ userName }: { userName: string }) {
+  const [mic, setMic] = useState<MediaStream | null>(null)
+  const [cam, setCam] = useState<MediaStream | null>(null)
+  const [screen, setScreen] = useState<MediaStream | null>(null)
+  const [error, setError] = useState('')
+  const barRef = useRef<HTMLDivElement>(null)
+  const live = useRef<(MediaStream | null)[]>([])
+
+  useEffect(() => {
+    live.current = [mic, cam, screen]
+  }, [mic, cam, screen])
+
+  // Room se bahar jaate hi mic/camera/screen band
+  useEffect(() => () => live.current.forEach(stopStream), [])
+
+  // Mic level meter
+  useEffect(() => {
+    if (!mic) return
+    const AC =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+    if (!AC) return
+    const ctx = new AC()
+    const src = ctx.createMediaStreamSource(mic)
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 256
+    src.connect(analyser)
+    const data = new Uint8Array(analyser.frequencyBinCount)
+    let raf = 0
+    const tick = () => {
+      analyser.getByteFrequencyData(data)
+      const avg = data.reduce((a, b) => a + b, 0) / data.length
+      if (barRef.current) barRef.current.style.width = `${Math.min(100, avg * 1.6)}%`
+      raf = requestAnimationFrame(tick)
+    }
+    tick()
+    return () => {
+      cancelAnimationFrame(raf)
+      src.disconnect()
+      void ctx.close()
+    }
+  }, [mic])
+
+  async function toggle(kind: 'mic' | 'cam' | 'screen') {
+    setError('')
+    if (!navigator.mediaDevices) {
+      setError('Is browser/connection par audio-video support nahi hai (https ya localhost chahiye).')
+      return
+    }
+    try {
+      if (kind === 'mic') {
+        if (mic) { stopStream(mic); setMic(null) }
+        else setMic(await navigator.mediaDevices.getUserMedia({ audio: true }))
+      } else if (kind === 'cam') {
+        if (cam) { stopStream(cam); setCam(null) }
+        else setCam(await navigator.mediaDevices.getUserMedia({ video: true }))
+      } else {
+        if (screen) { stopStream(screen); setScreen(null) }
+        else {
+          const s = await navigator.mediaDevices.getDisplayMedia({ video: true })
+          s.getVideoTracks()[0]?.addEventListener('ended', () => setScreen(null))
+          setScreen(s)
+        }
+      }
+    } catch {
+      setError('Permission nahi mili ya device available nahi hai.')
+    }
+  }
+
+  const ctrl = (on: boolean) =>
+    `flex flex-1 flex-col items-center gap-1 rounded-xl px-2 py-2.5 text-xs font-semibold transition ${
+      on
+        ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+    }`
+
+  return (
+    <div className={`${card} p-5`}>
+      <h3 className={`mb-3 font-bold ${heading}`}>Audio & Video</h3>
+
+      <div className="space-y-3">
+        {cam && <VideoTile stream={cam} label={`${userName} (You)`} mirror />}
+        {screen && <VideoTile stream={screen} label="Your screen" contain />}
+        {!cam && !screen && (
+          <div className="flex aspect-video items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-indigo-100 text-xl font-bold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+              {userName.charAt(0).toUpperCase() || 'U'}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {mic && (
+        <div className="mt-3 flex items-center gap-2">
+          <Mic size={14} className="text-emerald-600" />
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+            <div ref={barRef} className="h-full w-0 rounded-full bg-emerald-500 transition-[width] duration-75" />
+          </div>
+        </div>
+      )}
+
+      <div className="mt-4 flex gap-2">
+        <button onClick={() => toggle('mic')} className={ctrl(!!mic)} aria-pressed={!!mic}>
+          {mic ? <Mic size={18} /> : <MicOff size={18} />} {mic ? 'Mic on' : 'Mic off'}
+        </button>
+        <button onClick={() => toggle('cam')} className={ctrl(!!cam)} aria-pressed={!!cam}>
+          {cam ? <Video size={18} /> : <VideoOff size={18} />} {cam ? 'Cam on' : 'Cam off'}
+        </button>
+        <button onClick={() => toggle('screen')} className={ctrl(!!screen)} aria-pressed={!!screen}>
+          <MonitorUp size={18} /> {screen ? 'Stop' : 'Share'}
+        </button>
+      </div>
+
+      {error && <p className="mt-3 text-xs text-red-600 dark:text-red-400">{error}</p>}
+      <p className="mt-3 text-xs text-slate-400">
+        Abhi sirf tumhe apna mic/camera/screen dikhta hai. Dusre members tak pahunchane ke liye WebRTC + server chahiye.
+      </p>
+    </div>
+  )
+}
+
+/* ---------- Collaborative code editor ---------- */
+
+function CodeEditor({ roomId, userName }: { roomId: number; userName: string }) {
+  const storageKey = `sp_code_${roomId}`
+  const [doc, setDoc] = useState<CodeDoc>(() => {
+    try {
+      const saved = localStorage.getItem(storageKey)
+      if (saved) return JSON.parse(saved) as CodeDoc
+    } catch {
+      /* ignore */
+    }
+    return { code: starters.javascript, lang: 'javascript' }
+  })
+  const [peers, setPeers] = useState<string[]>([])
+  const [typing, setTyping] = useState('')
+  const [output, setOutput] = useState<{ text: string; error: boolean } | null>(null)
+
+  const clientId = useRef(Math.random().toString(36).slice(2))
+  const channel = useRef<BroadcastChannel | null>(null)
+  const taRef = useRef<HTMLTextAreaElement>(null)
+  const gutterRef = useRef<HTMLDivElement>(null)
+  const restoreSel = useRef<{ s: number; e: number } | null>(null)
+  const typingTimer = useRef<number | undefined>(undefined)
+  const peersRef = useRef(new Map<string, { name: string; seen: number }>())
+
+  // Persist
+  useEffect(() => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(doc))
+    } catch {
+      /* ignore */
+    }
+  }, [storageKey, doc])
+
+  // Caret ko jagah par rakho (remote update / Tab key ke baad)
+  useLayoutEffect(() => {
+    const sel = restoreSel.current
+    if (sel && taRef.current) {
+      taRef.current.setSelectionRange(sel.s, sel.e)
+      restoreSel.current = null
+    }
+  }, [doc.code])
+
+  // Live sync + presence
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return
+    const ch = new BroadcastChannel(`sp_room_${roomId}`)
+    channel.current = ch
+    const peerMap = peersRef.current
+
+    const beat = () => ch.postMessage({ type: 'presence', from: clientId.current, name: userName })
+
+    ch.onmessage = e => {
+      const m = e.data
+      if (!m || m.from === clientId.current) return
+      if (m.type === 'presence') {
+        peerMap.set(m.from, { name: m.name, seen: Date.now() })
+      }
+      if (m.type === 'code') {
+        const ta = taRef.current
+        if (ta && document.activeElement === ta) {
+          restoreSel.current = { s: ta.selectionStart, e: ta.selectionEnd }
+        }
+        setDoc({ code: m.code, lang: m.lang })
+        peerMap.set(m.from, { name: m.name, seen: Date.now() })
+        setTyping(m.name)
+        window.clearTimeout(typingTimer.current)
+        typingTimer.current = window.setTimeout(() => setTyping(''), 1500)
+      }
+    }
+
+    beat()
+    const id = window.setInterval(() => {
+      beat()
+      const now = Date.now()
+      peerMap.forEach((v, k) => {
+        if (now - v.seen > 5000) peerMap.delete(k)
+      })
+      const next = Array.from(peerMap.values()).map(v => v.name)
+      setPeers(prev => (prev.join('|') === next.join('|') ? prev : next))
+    }, 2000)
+
+    return () => {
+      window.clearInterval(id)
+      window.clearTimeout(typingTimer.current)
+      peerMap.clear()
+      ch.close()
+      channel.current = null
+    }
+  }, [roomId, userName])
+
+  function update(next: Partial<CodeDoc>) {
+    const d = { ...doc, ...next }
+    setDoc(d)
+    channel.current?.postMessage({ type: 'code', from: clientId.current, name: userName, ...d })
+  }
+
+  function changeLang(lang: Lang) {
+    const untouched = Object.values(starters).includes(doc.code)
+    update({ lang, code: untouched ? starters[lang] : doc.code })
+    setOutput(null)
+  }
+
+  function runCode() {
+    if (doc.lang !== 'javascript') {
+      setOutput({ text: 'Run abhi sirf JavaScript ke liye available hai.', error: true })
+      return
+    }
+    const logs: string[] = []
+    const fmt = (v: unknown) => (typeof v === 'string' ? v : (JSON.stringify(v) ?? String(v)))
+    const log = (...a: unknown[]) => { logs.push(a.map(fmt).join(' ')) }
+    try {
+      new Function('console', doc.code)({ log, info: log, warn: log, error: log })
+      setOutput({ text: logs.join('\n') || '(koi output nahi)', error: false })
+    } catch (err) {
+      setOutput({ text: String(err), error: true })
+    }
+  }
+
+  const lineCount = doc.code.split('\n').length
+  const lineNumbers = Array.from({ length: lineCount }, (_, i) => i + 1).join('\n')
+  const editorText = 'font-mono text-[13px] leading-6'
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-2.5 dark:border-slate-800">
+        <select
+          value={doc.lang}
+          onChange={e => changeLang(e.target.value as Lang)}
+          aria-label="Language"
+          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium dark:border-slate-700 dark:bg-slate-800"
+        >
+          {langs.map(l => (
+            <option key={l.id} value={l.id}>{l.label}</option>
+          ))}
+        </select>
+
+        <span className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <span className="relative flex h-2 w-2">
+            <span className={`absolute inline-flex h-full w-full rounded-full bg-emerald-400 ${peers.length ? 'animate-ping' : 'hidden'}`} />
+            <span className={`relative inline-flex h-2 w-2 rounded-full ${peers.length ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+          </span>
+          {peers.length ? `You + ${peers.length} online` : 'Sirf tum'}
+          {typing && <span className="font-medium text-indigo-600 dark:text-indigo-300">· {typing} likh raha hai…</span>}
+        </span>
+
+        <button onClick={runCode} className="ml-auto flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700">
+          <Play size={15} /> Run
+        </button>
+      </div>
+
+      {/* Editor */}
+      <div className="flex min-h-0 flex-1 bg-slate-950">
+        <div
+          ref={gutterRef}
+          aria-hidden="true"
+          className={`${editorText} w-12 shrink-0 select-none overflow-hidden whitespace-pre py-3 pr-3 text-right text-slate-600`}
+        >
+          {lineNumbers}
+        </div>
+        <textarea
+          ref={taRef}
+          value={doc.code}
+          onChange={e => update({ code: e.target.value })}
+          onScroll={e => {
+            if (gutterRef.current) gutterRef.current.scrollTop = e.currentTarget.scrollTop
+          }}
+          onKeyDown={e => {
+            if (e.key === 'Tab') {
+              e.preventDefault()
+              const t = e.currentTarget
+              const s = t.selectionStart
+              restoreSel.current = { s: s + 2, e: s + 2 }
+              update({ code: t.value.slice(0, s) + '  ' + t.value.slice(t.selectionEnd) })
+            }
+          }}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          wrap="off"
+          aria-label="Code editor"
+          className={`${editorText} min-h-0 flex-1 resize-none overflow-auto whitespace-pre bg-transparent py-3 pr-4 text-slate-100 outline-none`}
+        />
+      </div>
+
+      {/* Output */}
+      <div className="max-h-40 min-h-[72px] overflow-auto border-t border-slate-800 bg-slate-900 px-4 py-3">
+        <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
+          <Terminal size={13} /> Output
+        </p>
+        <pre className={`whitespace-pre-wrap font-mono text-xs ${output?.error ? 'text-red-400' : 'text-emerald-300'}`}>
+          {output ? output.text : 'Run dabao to output dekho.'}
+        </pre>
+      </div>
+
+      <p className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-400 dark:border-slate-800">
+        Live sync abhi isi browser ke tabs ke beech chalta hai. Alag devices par sync ke liye backend (WebSocket) chahiye.
+      </p>
+    </div>
+  )
+}
+
 /* ---------- Views ---------- */
 
 function RoomView({
@@ -365,11 +770,13 @@ function RoomView({
   onToggleTask: (id: number) => void
 }) {
   const [text, setText] = useState('')
+  const [tab, setTab] = useState<'chat' | 'code'>('chat')
   const endRef = useRef<HTMLDivElement>(null)
+  const isCode = room.icon === 'code'
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  }, [room.messages.length])
+  }, [room.messages.length, tab])
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -378,6 +785,13 @@ function RoomView({
     setText('')
   }
 
+  const tabBtn = (active: boolean) =>
+    `flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${
+      active
+        ? 'border-indigo-600 text-indigo-600 dark:border-indigo-300 dark:text-indigo-300'
+        : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+    }`
+
   return (
     <div>
       <button onClick={onBack} className={`mb-5 flex items-center gap-2 text-sm font-medium ${muted} hover:text-indigo-600`}>
@@ -385,7 +799,7 @@ function RoomView({
       </button>
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <section className={`${card} flex h-[65vh] min-h-[380px] flex-col lg:col-span-2`}>
+        <section className={`${card} flex h-[75vh] min-h-[480px] flex-col overflow-hidden lg:col-span-2`}>
           <div className="flex items-center gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
             <div className={`rounded-xl p-2.5 ${room.color}`}>
               {room.icon === 'code' ? <Code2 size={20} /> : <BookOpen size={20} />}
@@ -396,48 +810,67 @@ function RoomView({
             </div>
           </div>
 
-          <div className="flex-1 space-y-3 overflow-y-auto p-4">
-            {room.messages.length === 0 && (
-              <p className={`py-10 text-center text-sm ${muted}`}>
-                Abhi koi message nahi. Pehla message bhejo 👋
-              </p>
-            )}
-            {room.messages.map(m => {
-              const mine = m.author === userName
-              return (
-                <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-                  <div
-                    className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm ${
-                      mine
-                        ? 'rounded-br-md bg-indigo-600 text-white'
-                        : 'rounded-bl-md bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-100'
-                    }`}
-                  >
-                    {!mine && <p className="mb-0.5 text-xs font-semibold text-indigo-600 dark:text-indigo-300">{m.author}</p>}
-                    <p className="whitespace-pre-wrap break-words">{m.text}</p>
-                    <p className={`mt-1 text-right text-[10px] ${mine ? 'text-indigo-200' : 'text-slate-400'}`}>{m.time}</p>
-                  </div>
-                </div>
-              )
-            })}
-            <div ref={endRef} />
-          </div>
+          {isCode && (
+            <div className="flex border-b border-slate-100 dark:border-slate-800">
+              <button onClick={() => setTab('chat')} className={tabBtn(tab === 'chat')}>
+                <MessageSquare size={16} /> Chat
+              </button>
+              <button onClick={() => setTab('code')} className={tabBtn(tab === 'code')}>
+                <Code2 size={16} /> Code together
+              </button>
+            </div>
+          )}
 
-          <form onSubmit={submit} className="flex gap-2 border-t border-slate-100 p-3 dark:border-slate-800">
-            <input
-              value={text}
-              onChange={e => setText(e.target.value)}
-              placeholder="Type a message..."
-              aria-label="Message"
-              className={inputClass}
-            />
-            <button type="submit" aria-label="Send" className={`${btnPrimary} !px-4`}>
-              <Send size={18} />
-            </button>
-          </form>
+          {isCode && tab === 'code' ? (
+            <CodeEditor roomId={room.id} userName={userName} />
+          ) : (
+            <>
+              <div className="flex-1 space-y-3 overflow-y-auto p-4">
+                {room.messages.length === 0 && (
+                  <p className={`py-10 text-center text-sm ${muted}`}>
+                    Abhi koi message nahi. Pehla message bhejo 👋
+                  </p>
+                )}
+                {room.messages.map(m => {
+                  const mine = m.author === userName
+                  return (
+                    <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                      <div
+                        className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm ${
+                          mine
+                            ? 'rounded-br-md bg-indigo-600 text-white'
+                            : 'rounded-bl-md bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-100'
+                        }`}
+                      >
+                        {!mine && <p className="mb-0.5 text-xs font-semibold text-indigo-600 dark:text-indigo-300">{m.author}</p>}
+                        <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                        <p className={`mt-1 text-right text-[10px] ${mine ? 'text-indigo-200' : 'text-slate-400'}`}>{m.time}</p>
+                      </div>
+                    </div>
+                  )
+                })}
+                <div ref={endRef} />
+              </div>
+
+              <form onSubmit={submit} className="flex gap-2 border-t border-slate-100 p-3 dark:border-slate-800">
+                <input
+                  value={text}
+                  onChange={e => setText(e.target.value)}
+                  placeholder="Type a message..."
+                  aria-label="Message"
+                  className={inputClass}
+                />
+                <button type="submit" aria-label="Send" className={`${btnPrimary} !px-4`}>
+                  <Send size={18} />
+                </button>
+              </form>
+            </>
+          )}
         </section>
 
         <aside className="space-y-6">
+          <MediaPanel userName={userName} />
+
           <div className={`${card} p-5`}>
             <h3 className={`mb-3 font-bold ${heading}`}>Room info</h3>
             <p className={`flex items-center gap-2 text-sm ${muted}`}>
@@ -1176,6 +1609,7 @@ function App() {
           {/* ROOM DETAIL */}
           {view === 'room' && activeRoom && (
             <RoomView
+              key={activeRoom.id}
               room={activeRoom}
               tasks={tasks.filter(t => t.roomId === activeRoom.id)}
               userName={userName}
